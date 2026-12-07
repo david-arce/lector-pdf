@@ -1,0 +1,10 @@
+{
+  "name": "visualizador-pdf",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --parallel -r run dev",
+    "build": "pnpm --filter frontend run build",
+    "start": "pnpm --filter backend run start"
+  },
+  "packageManager": "pnpm@10.30.3"
+}
