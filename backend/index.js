@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inicializar, query, registrar } from "./db.js";
+import { hashPassword, passwordValida, PASSWORD_MIN, verificarPassword } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // API_PORT para desarrollo local; en Railway (y la mayoría de hostings) el puerto llega en PORT.
@@ -13,6 +14,9 @@ const SESION_HORAS = 8;
 const MAX_MB = 50;
 const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ES_ID = /^\d{5,20}$/;
+const MAX_INTENTOS = 5; // intentos de contraseña antes de bloquear
+const BLOQUEO_MIN = 15; // minutos de bloqueo
+const ERROR_PW = `La contraseña debe tener entre ${PASSWORD_MIN} y 128 caracteres.`;
 
 // ---------- Autenticación ----------
 async function autenticar(req, res, next) {
@@ -52,6 +56,37 @@ app.post("/api/login", async (req, res) => {
     return res.status(403).json({ error: "Acceso denegado: ID no autorizado." });
   }
 
+  // Los administradores necesitan además su contraseña.
+  if (usuario.rol === "admin") {
+    if (!usuario.password_hash) {
+      return res.status(403).json({ error: "Este administrador aún no tiene contraseña configurada." });
+    }
+    if (usuario.bloqueado_hasta && new Date(usuario.bloqueado_hasta) > new Date()) {
+      const min = Math.ceil((new Date(usuario.bloqueado_hasta) - new Date()) / 60000);
+      return res.status(429).json({ error: `Demasiados intentos fallidos. Intenta de nuevo en ${min} min.` });
+    }
+    const password = req.body?.password;
+    if (!password) return res.json({ requierePassword: true }); // primer paso: pedir la contraseña
+
+    if (!(await verificarPassword(password, usuario.password_hash))) {
+      const { rows: [r] } = await query(
+        `UPDATE usuarios
+            SET intentos_fallidos = CASE WHEN intentos_fallidos + 1 >= $2 THEN 0 ELSE intentos_fallidos + 1 END,
+                bloqueado_hasta   = CASE WHEN intentos_fallidos + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE NULL END
+          WHERE id = $1
+          RETURNING bloqueado_hasta`,
+        [usuario.id, MAX_INTENTOS, BLOQUEO_MIN]
+      );
+      await registrar(usuario, r.bloqueado_hasta ? "bloqueo_por_intentos" : "password_incorrecta");
+      return res.status(403).json({
+        error: r.bloqueado_hasta
+          ? `Demasiados intentos fallidos. Intenta de nuevo en ${BLOQUEO_MIN} min.`
+          : "Contraseña incorrecta.",
+      });
+    }
+    await query("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = $1", [usuario.id]);
+  }
+
   await query("DELETE FROM sesiones WHERE expira_en < now()");
   const s = await query(
     `INSERT INTO sesiones (usuario_id, expira_en) VALUES ($1, now() + make_interval(hours => $2)) RETURNING token`,
@@ -65,6 +100,21 @@ app.get("/api/me", autenticar, (req, res) => res.json(publico(req.usuario)));
 
 app.post("/api/logout", autenticar, async (req, res) => {
   await query("DELETE FROM sesiones WHERE token = $1", [req.token]);
+  res.json({ ok: true });
+});
+
+// El administrador cambia su propia contraseña (pide la actual).
+app.post("/api/me/password", autenticar, soloAdmin, async (req, res) => {
+  const { actual, nueva } = req.body ?? {};
+  if (!passwordValida(nueva)) return res.status(400).json({ error: ERROR_PW });
+  const { rows } = await query("SELECT password_hash FROM usuarios WHERE id = $1", [req.usuario.id]);
+  if (!(await verificarPassword(actual, rows[0]?.password_hash))) {
+    return res.status(403).json({ error: "La contraseña actual no es correcta." });
+  }
+  await query("UPDATE usuarios SET password_hash = $2 WHERE id = $1", [req.usuario.id, await hashPassword(nueva)]);
+  // Cierra sus otras sesiones abiertas; conserva la actual.
+  await query("DELETE FROM sesiones WHERE usuario_id = $1 AND token <> $2", [req.usuario.id, req.token]);
+  await registrar(req.usuario, "cambiar_password");
   res.json({ ok: true });
 });
 
@@ -113,25 +163,26 @@ app.delete("/api/documentos/:id", autenticar, soloAdmin, async (req, res) => {
 });
 
 // ----- Usuarios (solo administrador) -----
+const CAMPOS_USUARIO = `id, identificacion, nombre, rol, activo, creado_en, password_hash IS NOT NULL AS "tienePassword"`;
+
 app.get("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
-  const { rows } = await query(
-    "SELECT id, identificacion, nombre, rol, activo, creado_en FROM usuarios ORDER BY rol, identificacion"
-  );
+  const { rows } = await query(`SELECT ${CAMPOS_USUARIO} FROM usuarios ORDER BY rol, identificacion`);
   res.json(rows);
 });
 
 app.post("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
   const identificacion = String(req.body?.identificacion ?? "").trim();
   const nombre = String(req.body?.nombre ?? "").trim().slice(0, 120) || null;
-  const rol = req.body?.rol;
+  const { rol, password } = req.body ?? {};
   if (!ES_ID.test(identificacion)) return res.status(400).json({ error: "El ID debe tener entre 5 y 20 dígitos." });
   if (!["admin", "lector"].includes(rol)) return res.status(400).json({ error: "Rol no válido." });
+  if (rol === "admin" && !passwordValida(password)) return res.status(400).json({ error: ERROR_PW });
 
   const { rows } = await query(
-    `INSERT INTO usuarios (identificacion, nombre, rol) VALUES ($1, $2, $3)
+    `INSERT INTO usuarios (identificacion, nombre, rol, password_hash) VALUES ($1, $2, $3, $4)
      ON CONFLICT (identificacion) DO NOTHING
-     RETURNING id, identificacion, nombre, rol, activo, creado_en`,
-    [identificacion, nombre, rol]
+     RETURNING ${CAMPOS_USUARIO}`,
+    [identificacion, nombre, rol, rol === "admin" ? await hashPassword(password) : null]
   );
   if (!rows[0]) return res.status(409).json({ error: "Ya existe un usuario con ese ID." });
   await registrar(req.usuario, "crear_usuario", { detalle: `${identificacion} (${rol})` });
@@ -143,19 +194,36 @@ app.patch("/api/usuarios/:id", autenticar, soloAdmin, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(404).json({ error: "Usuario no encontrado." });
   if (id === req.usuario.id) return res.status(400).json({ error: "No puedes modificar tu propio usuario." });
 
-  const { activo, rol } = req.body ?? {};
+  const { activo, rol, password } = req.body ?? {};
   if (activo !== undefined && typeof activo !== "boolean") return res.status(400).json({ error: "Valor no válido." });
   if (rol !== undefined && !["admin", "lector"].includes(rol)) return res.status(400).json({ error: "Rol no válido." });
+  if (password !== undefined && !passwordValida(password)) return res.status(400).json({ error: ERROR_PW });
+
+  const { rows: [actual] } = await query("SELECT rol, password_hash FROM usuarios WHERE id = $1", [id]);
+  if (!actual) return res.status(404).json({ error: "Usuario no encontrado." });
+
+  const nuevoRol = rol ?? actual.rol;
+  let hash = password !== undefined ? await hashPassword(password) : actual.password_hash;
+  if (nuevoRol === "admin" && !hash) {
+    return res.status(400).json({ error: "Asigna una contraseña para el nuevo administrador." });
+  }
+  if (nuevoRol === "lector") hash = null; // los lectores no usan contraseña
 
   const { rows } = await query(
-    `UPDATE usuarios SET activo = COALESCE($2, activo), rol = COALESCE($3, rol) WHERE id = $1
-     RETURNING id, identificacion, nombre, rol, activo, creado_en`,
-    [id, activo ?? null, rol ?? null]
+    `UPDATE usuarios
+        SET activo = COALESCE($2, activo), rol = $3, password_hash = $4,
+            intentos_fallidos = 0, bloqueado_hasta = NULL
+      WHERE id = $1
+      RETURNING ${CAMPOS_USUARIO}`,
+    [id, activo ?? null, nuevoRol, hash]
   );
-  if (!rows[0]) return res.status(404).json({ error: "Usuario no encontrado." });
   // Cerrar sus sesiones para que el cambio aplique de inmediato.
   await query("DELETE FROM sesiones WHERE usuario_id = $1", [id]);
-  const cambio = [activo !== undefined && (activo ? "activado" : "desactivado"), rol && `rol ${rol}`].filter(Boolean).join(", ");
+  const cambio = [
+    activo !== undefined && (activo ? "activado" : "desactivado"),
+    rol && rol !== actual.rol && `rol ${rol}`,
+    password !== undefined && "contraseña restablecida",
+  ].filter(Boolean).join(", ");
   await registrar(req.usuario, "modificar_usuario", { detalle: `${rows[0].identificacion}: ${cambio}` });
   res.json(rows[0]);
 });

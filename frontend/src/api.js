@@ -20,15 +20,25 @@ async function request(path, opts = {}) {
   return res;
 }
 
-export async function login(id) {
+// Devuelve el usuario, o { requierePassword: true } si es un administrador y falta la contraseña.
+export async function login(id, password) {
   const res = await request("/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id }),
+    body: JSON.stringify({ id, password }),
   });
   const data = await res.json();
+  if (data.requierePassword) return { requierePassword: true };
   sessionStorage.setItem(TOKEN_KEY, data.token);
   return { id: data.id, rol: data.rol };
+}
+
+export async function cambiarMiPassword(actual, nueva) {
+  await request("/me/password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actual, nueva }),
+  });
 }
 
 export const usuarioActual = async () => (await request("/me")).json();

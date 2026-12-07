@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS usuarios (
   creado_en      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
+-- Contraseña de los administradores (los lectores entran solo con su ID) y bloqueo por intentos fallidos.
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS password_hash     TEXT;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS intentos_fallidos INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS bloqueado_hasta   TIMESTAMPTZ;
+
 -- Los PDF se guardan dentro de la base de datos (columna contenido).
 CREATE TABLE IF NOT EXISTS documentos (
   id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),

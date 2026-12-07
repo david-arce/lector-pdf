@@ -4,11 +4,15 @@ import { listarActividad } from "../api.js";
 const ACCIONES = {
   login: "Ingresó",
   login_denegado: "Intento de acceso denegado",
+  password_incorrecta: "Contraseña incorrecta",
+  bloqueo_por_intentos: "Bloqueado por intentos fallidos",
+  cambiar_password: "Cambió su contraseña",
   ver_documento: "Vio documento",
   subir_documento: "Subió documento",
   eliminar_documento: "Eliminó documento",
   crear_usuario: "Creó usuario",
   modificar_usuario: "Modificó usuario",
+  eliminar_usuario: "Eliminó usuario",
 };
 
 const fmtFecha = (iso) => new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
@@ -34,7 +38,7 @@ export default function Actividad() {
             </thead>
             <tbody>
               {filas.map((f) => (
-                <tr key={f.id} className={f.accion === "login_denegado" ? "warn" : ""}>
+                <tr key={f.id} className={["login_denegado", "password_incorrecta", "bloqueo_por_intentos"].includes(f.accion) ? "warn" : ""}>
                   <td>{fmtFecha(f.creado_en)}</td>
                   <td>{f.identificacion || "—"}</td>
                   <td>{ACCIONES[f.accion] || f.accion}</td>
