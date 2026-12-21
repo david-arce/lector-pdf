@@ -5,15 +5,18 @@ export default function SubirPdf({ onSubido }) {
   const inputRef = useRef(null);
   const [over, setOver] = useState(false);
   const [estado, setEstado] = useState({ subiendo: false, error: "", ok: "" });
+  const [esWord, setEsWord] = useState(false);
 
   const subir = async (file) => {
     if (!file) return;
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-    if (!isPdf) return setEstado({ subiendo: false, error: "El archivo debe ser un PDF.", ok: "" });
+    const isDocx = file.name.toLowerCase().endsWith(".docx");
+    if (!isPdf && !isDocx) return setEstado({ subiendo: false, error: "El archivo debe ser un PDF o un Word .docx.", ok: "" });
+    setEsWord(isDocx);
     setEstado({ subiendo: true, error: "", ok: "" });
     try {
       const doc = await subirDocumento(file);
-      setEstado({ subiendo: false, error: "", ok: `“${doc.nombre}” se subió correctamente.` });
+      setEstado({ subiendo: false, error: "", ok: isDocx ? `Se convirtió a PDF y se subió como “${doc.nombre}”.` : `“${doc.nombre}” se subió correctamente.` });
       onSubido();
     } catch (err) {
       setEstado({ subiendo: false, error: err.message, ok: "" });
@@ -30,18 +33,18 @@ export default function SubirPdf({ onSubido }) {
         onDrop={(e) => { e.preventDefault(); setOver(false); if (!estado.subiendo) subir(e.dataTransfer.files[0]); }}
       >
         {estado.subiendo ? (
-          <strong>Subiendo…</strong>
+          <strong>{esWord ? "Subiendo y convirtiendo a PDF…" : "Subiendo…"}</strong>
         ) : (
           <>
-            <strong>Haz clic para elegir un PDF</strong> o arrástralo aquí
-            <small>Solo archivos .pdf (máx. 50 MB)</small>
+            <strong>Haz clic para elegir un PDF o Word</strong> o arrástralo aquí
+            <small>.pdf o .docx, que se convierte a PDF (máx. 50 MB)</small>
           </>
         )}
       </div>
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept="application/pdf,.pdf,.docx"
         hidden
         onChange={(e) => { subir(e.target.files[0]); e.target.value = ""; }}
       />

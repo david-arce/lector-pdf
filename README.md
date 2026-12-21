@@ -2,7 +2,7 @@
 
 Aplicación web para publicar documentos PDF y consultarlos en pantalla completa en modo **solo lectura**, con acceso controlado por número de identificación (ID).
 
-- **Administrador:** entra con su ID **y contraseña**. Sube, descarga y elimina PDFs, gestiona usuarios (agregar uno a uno o desde Excel, cambiar rol, activar o desactivar, restablecer contraseñas) y consulta el registro de actividad.
+- **Administrador:** entra con su ID **y contraseña**. Sube documentos PDF o Word (`.docx`, que se convierten a PDF), los descarga y los elimina, gestiona usuarios (agregar uno a uno o desde Excel, cambiar rol, activar o desactivar, restablecer contraseñas) y consulta el registro de actividad.
 - **Lector:** entra solo con su ID. Ve la lista de documentos y los abre en el visor o los descarga. No puede subir, modificar ni eliminar.
 
 El visor dibuja cada página como imagen (sin texto seleccionable), sin botones de descarga ni impresión, y bloquea el clic derecho y los atajos Ctrl+S, Ctrl+P, Ctrl+C y Ctrl+A.
@@ -126,6 +126,15 @@ En la pestaña **Usuarios**, el administrador puede descargar la plantilla (`fro
 - Las filas con errores se muestran con su número de fila y el resto se agrega igualmente.
 - Máximo 5000 filas y 2 MB, solo `.xlsx`.
 
+## Subir documentos de Word
+
+Al subir un `.docx`, el backend lo convierte y guarda solo el PDF. Necesita un conversor en el equipo donde corre:
+
+- **Railway:** LibreOffice, que se instala solo gracias a `railpack.json`.
+- **En local:** [LibreOffice](https://es.libreoffice.org/) o, en Windows, Microsoft Word si LibreOffice no está instalado.
+
+Las fuentes que no existan en el servidor se sustituyen por otras parecidas, así que conviene revisar el PDF después de subirlo. No se admiten `.doc` antiguos ni documentos protegidos con contraseña.
+
 ## Despliegue en Railway
 
 Se despliega como **un solo servicio**: el backend entrega la página compilada y la API desde el mismo dominio.
@@ -163,4 +172,4 @@ Ejecuta `pnpm crear-admin` con el mismo ID y confirma: le asigna una contraseña
 - Los administradores necesitan contraseña (guardada cifrada con scrypt). Tras 5 intentos fallidos la cuenta se bloquea 15 minutos.
 - Los lectores entran solo con su número de ID: quien conozca el ID de un lector puede ver los documentos.
 - "Solo lectura" significa que los lectores no pueden cambiar lo publicado. Sí pueden descargar el PDF original y, con el archivo descargado, copiarlo, imprimirlo o reenviarlo.
-- Tamaño máximo por PDF: 50 MB.
+- Tamaño máximo por archivo: 50 MB.

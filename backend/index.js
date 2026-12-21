@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { inicializar, query, registrar } from "./db.js";
 import { hashPassword, passwordValida, PASSWORD_MIN, verificarPassword } from "./auth.js";
 import { ErrorExcel, leerUsuarios } from "./importar-usuarios.js";
+import { docxAPdf, ErrorConversion, esDocx } from "./convertir-docx.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // API_PORT para desarrollo local; en Railway (y la mayoría de hostings) el puerto llega en PORT.
@@ -154,15 +155,33 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX
 app.post("/api/documentos", autenticar, soloAdmin, upload.single("archivo"), async (req, res) => {
   const f = req.file;
   if (!f) return res.status(400).json({ error: "No se recibió ningún archivo." });
-  if (f.buffer.subarray(0, 5).toString() !== "%PDF-") return res.status(400).json({ error: "El archivo no es un PDF válido." });
 
-  const nombre = Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 255);
+  let nombre = Buffer.from(f.originalname, "latin1").toString("utf8").slice(0, 255);
+  let pdf = f.buffer;
+  const esWord = /\.docx$/i.test(nombre);
+  if (esWord) {
+    if (!esDocx(f.buffer)) {
+      return res.status(400).json({ error: "El archivo no es un .docx válido o está protegido con contraseña." });
+    }
+    try {
+      pdf = await docxAPdf(f.buffer);
+    } catch (err) {
+      if (err instanceof ErrorConversion) return res.status(err.estado).json({ error: err.message });
+      throw err;
+    }
+    nombre = nombre.replace(/\.docx$/i, ".pdf");
+  }
+  if (pdf.subarray(0, 5).toString() !== "%PDF-") return res.status(400).json({ error: "El archivo no es un PDF válido." });
+
   const { rows } = await query(
     `INSERT INTO documentos (nombre, tamano, contenido, subido_por) VALUES ($1, $2, $3, $4)
      RETURNING id, nombre, tamano, creado_en AS fecha`,
-    [nombre, f.size, f.buffer, req.usuario.id]
+    [nombre, pdf.length, pdf, req.usuario.id]
   );
-  await registrar(req.usuario, "subir_documento", { documentoId: rows[0].id, detalle: nombre });
+  await registrar(req.usuario, "subir_documento", {
+    documentoId: rows[0].id,
+    detalle: esWord ? `${nombre} (convertido desde .docx)` : nombre,
+  });
   res.status(201).json(rows[0]);
 });
 
