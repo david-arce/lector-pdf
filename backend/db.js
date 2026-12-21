@@ -1,5 +1,4 @@
 import pg from "pg";
-import { hashPassword, passwordValida, PASSWORD_MIN } from "./auth.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,48 +29,16 @@ async function crearBaseSiFalta() {
   }
 }
 
-export async function inicializar() {
+export async function inicializar({ avisar = true } = {}) {
   if (!DATABASE_URL) throw new Error("falta DATABASE_URL en backend/.env.");
   await crearBaseSiFalta();
   await pool.query(readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
 
-  // Administrador inicial: ADMIN_ID y ADMIN_PASSWORD en .env.
-  const adminId = process.env.ADMIN_ID?.trim();
-  const adminPw = process.env.ADMIN_PASSWORD;
-  const { rows } = await pool.query("SELECT 1 FROM usuarios WHERE rol = 'admin' AND activo LIMIT 1");
-
-  if (rows.length === 0) {
-    if (!/^\d{5,20}$/.test(adminId || "") || !passwordValida(adminPw)) {
-      console.warn(`Aviso: no hay administrador. Define ADMIN_ID y ADMIN_PASSWORD (mín. ${PASSWORD_MIN} caracteres) en .env y reinicia.`);
-      return;
-    }
-    await pool.query(
-      `INSERT INTO usuarios (identificacion, nombre, rol, password_hash) VALUES ($1, 'Administrador', 'admin', $2)
-       ON CONFLICT (identificacion) DO UPDATE SET rol = 'admin', activo = TRUE, password_hash = EXCLUDED.password_hash`,
-      [adminId, await hashPassword(adminPw)]
-    );
-    console.log(`Administrador inicial creado con ID ${adminId}.`);
-  } else if (adminId && passwordValida(adminPw)) {
-    // Si el administrador de ADMIN_ID aún no tiene contraseña, se le asigna ADMIN_PASSWORD.
-    // Una vez asignada, cambiar ADMIN_PASSWORD no tiene efecto: se cambia desde la aplicación.
-    const r = await pool.query(
-      `UPDATE usuarios SET password_hash = $2
-        WHERE identificacion = $1 AND rol = 'admin' AND password_hash IS NULL
-        RETURNING id`,
-      [adminId, await hashPassword(adminPw)]
-    );
-    if (r.rows[0]) {
-      await pool.query("DELETE FROM sesiones WHERE usuario_id = $1", [r.rows[0].id]);
-      console.log(`Contraseña asignada al administrador ${adminId}.`);
-    }
-  }
-
-  const sinPw = await pool.query(
-    "SELECT identificacion FROM usuarios WHERE rol = 'admin' AND activo AND password_hash IS NULL"
+  if (!avisar) return;
+  const { rows } = await pool.query(
+    "SELECT 1 FROM usuarios WHERE rol = 'admin' AND activo AND password_hash IS NOT NULL LIMIT 1"
   );
-  for (const u of sinPw.rows) {
-    console.warn(`Aviso: el administrador ${u.identificacion} no tiene contraseña y no podrá ingresar. Define ADMIN_PASSWORD en .env.`);
-  }
+  if (rows.length === 0) console.warn("Aviso: ningún administrador puede ingresar todavía. Crea uno con: pnpm crear-admin");
 }
 
 export async function registrar(usuario, accion, { documentoId = null, detalle = null, identificacion } = {}) {

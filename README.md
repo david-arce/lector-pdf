@@ -64,18 +64,23 @@ El visor dibuja cada página como imagen (sin texto seleccionable), sin botones 
 
    ```env
    DATABASE_URL=postgresql://USUARIO:CONTRASEÑA@SERVIDOR:PUERTO/BASE_DE_DATOS
-   ADMIN_ID=1712345678
-   ADMIN_PASSWORD=una-contraseña-segura
    API_PORT=3001
    ```
 
    - `DATABASE_URL`: enlace de conexión a PostgreSQL. Si la contraseña tiene caracteres especiales, escríbelos codificados (`@` → `%40`, `#` → `%23`, `%` → `%25`, `:` → `%3A`, `/` → `%2F`).
-   - `ADMIN_ID` y `ADMIN_PASSWORD`: ID y contraseña (mínimo 8 caracteres) del administrador inicial. Si ese administrador ya existe y aún no tiene contraseña, se le asigna al arrancar. Después, la contraseña se cambia desde la aplicación; modificar `ADMIN_PASSWORD` ya no tiene efecto.
    - `API_PORT`: puerto del backend en local.
 
    > `backend/.env` contiene la contraseña de la base de datos y está excluido de git. No lo subas ni lo compartas.
 
-3. **Arrancar en modo desarrollo:**
+3. **Crear el administrador:**
+
+   ```bash
+   pnpm crear-admin
+   ```
+
+   Pide el ID, el nombre y la contraseña (mínimo 8 caracteres; no se muestra al escribirla). También crea la base de datos y las tablas si aún no existen.
+
+4. **Arrancar en modo desarrollo:**
 
    ```bash
    pnpm dev
@@ -85,9 +90,9 @@ El visor dibuja cada página como imagen (sin texto seleccionable), sin botones 
    - el frontend en <http://localhost:5173> (ábrelo en el navegador);
    - el backend en <http://localhost:3001>.
 
-   Al arrancar, el backend crea por sí solo la base de datos (si no existe), las tablas y el administrador inicial.
+   Al arrancar, el backend crea por sí solo la base de datos (si no existe) y las tablas.
 
-4. **Ingresar** con el `ADMIN_ID` y, en el segundo paso, la `ADMIN_PASSWORD` configurados. Desde la pestaña **Usuarios** agrega a los lectores (y a otros administradores, con su contraseña).
+5. **Ingresar** con el ID del administrador y, en el segundo paso, su contraseña. Desde la pestaña **Usuarios** agrega a los lectores (y a otros administradores, con su contraseña).
 
 ## Ejecutar en modo producción (local)
 
@@ -103,6 +108,7 @@ La aplicación queda en <http://localhost:3001>.
 | Comando | Qué hace |
 |---|---|
 | `pnpm install` | Instala las dependencias de frontend y backend |
+| `pnpm crear-admin` | Crea un administrador, o le asigna una contraseña nueva si ya existe |
 | `pnpm dev` | Arranca frontend y backend en modo desarrollo |
 | `pnpm build` | Compila el frontend para producción |
 | `pnpm start` | Arranca el backend (sirve también el frontend compilado) |
@@ -118,9 +124,9 @@ Se despliega como **un solo servicio**: el backend entrega la página compilada 
    - **Start Command:** `pnpm start`
 3. En **Variables**:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (referencia interna; ajusta `Postgres` al nombre de tu servicio de base de datos).
-   - `ADMIN_ID` y `ADMIN_PASSWORD` = ID y contraseña del administrador inicial.
    - **No** definas `API_PORT` ni `PORT`: Railway asigna el puerto automáticamente en la variable `PORT`.
 4. En **Settings → Networking**, pulsa **Generate Domain** para obtener la dirección pública.
+5. Crea el administrador desde tu equipo con `pnpm crear-admin`, usando en `backend/.env` la `DATABASE_URL` **pública** de la base de Railway. El comando muestra a qué base se conecta antes de pedir los datos.
 
 Cada `git push` a `main` vuelve a desplegar la aplicación.
 
@@ -137,16 +143,7 @@ Las tablas se crean automáticamente al arrancar el backend (`backend/schema.sql
 
 ## Recuperar la contraseña del administrador
 
-Si se olvida la contraseña y no hay otro administrador que pueda restablecerla:
-
-1. Borra la contraseña guardada en la base de datos:
-
-   ```sql
-   UPDATE usuarios SET password_hash = NULL, intentos_fallidos = 0, bloqueado_hasta = NULL
-    WHERE identificacion = 'ID_DEL_ADMINISTRADOR';
-   ```
-
-2. Define `ADMIN_ID` (ese mismo ID) y una nueva `ADMIN_PASSWORD`, y reinicia el backend.
+Ejecuta `pnpm crear-admin` con el mismo ID y confirma: le asigna una contraseña nueva, lo desbloquea y cierra sus sesiones abiertas. Otro administrador también puede restablecerla desde la pestaña **Usuarios**.
 
 ## Seguridad y limitaciones
 

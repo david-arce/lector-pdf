@@ -10,6 +10,7 @@ const ACCIONES = {
   ver_documento: "Vio documento",
   subir_documento: "Subió documento",
   eliminar_documento: "Eliminó documento",
+  admin_por_comando: "Administrador creado por comando",
   crear_usuario: "Creó usuario",
   modificar_usuario: "Modificó usuario",
   eliminar_usuario: "Eliminó usuario",
