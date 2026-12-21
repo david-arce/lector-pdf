@@ -15,6 +15,7 @@ export default function PdfViewer({ doc: documento, onClose }) {
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [ancho, setAncho] = useState(0); // ancho disponible: cambia al girar el teléfono
 
   // Cargar el documento
   useEffect(() => {
@@ -26,13 +27,23 @@ export default function PdfViewer({ doc: documento, onClose }) {
     return () => { cancelled = true; doc?.destroy(); };
   }, [documento.id]);
 
+  // Volver a ajustar las páginas cuando cambia el ancho (girar el teléfono, pantalla completa)
+  useEffect(() => {
+    let espera;
+    const medir = () => setAncho(pagesRef.current.offsetWidth);
+    const obs = new ResizeObserver(() => { clearTimeout(espera); espera = setTimeout(medir, 150); });
+    medir();
+    obs.observe(pagesRef.current);
+    return () => { clearTimeout(espera); obs.disconnect(); };
+  }, []);
+
   // Renderizar páginas en canvas (sin texto seleccionable ni descarga)
   useEffect(() => {
-    if (!pdfDoc) return;
+    if (!pdfDoc || !ancho) return;
     let cancelled = false;
     const container = pagesRef.current;
-    const width = Math.min(container.clientWidth - 32, 1100);
-    const dpr = window.devicePixelRatio || 1;
+    const width = Math.min(container.clientWidth - (ancho <= 720 ? 16 : 32), 1100);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2); // más de 2 agota la memoria de los teléfonos
     const canvases = [];
     setLoading(true);
 
@@ -57,7 +68,7 @@ export default function PdfViewer({ doc: documento, onClose }) {
     })();
 
     return () => { cancelled = true; };
-  }, [pdfDoc, zoom]);
+  }, [pdfDoc, zoom, ancho]);
 
   // Página visible
   useEffect(() => {
@@ -97,13 +108,13 @@ export default function PdfViewer({ doc: documento, onClose }) {
     <section className="viewer" ref={viewerRef}>
       <div className="toolbar">
         <span className="title">{documento.nombre}</span>
-        <span className="badge">Solo lectura</span>
+        <span className="badge solo-lectura">Solo lectura</span>
         <span className="badge">{pdfDoc ? `Página ${page} / ${pdfDoc.numPages}` : "–"}</span>
         <button type="button" title="Alejar" disabled={zoom <= MIN_ZOOM} onClick={() => setZoom((z) => z - STEP)}>−</button>
         <span className="badge">{Math.round(zoom * 100)}%</span>
         <button type="button" title="Acercar" disabled={zoom >= MAX_ZOOM} onClick={() => setZoom((z) => z + STEP)}>+</button>
         <button type="button" title="Pantalla completa" onClick={toggleFullscreen}>⛶</button>
-        <button type="button" onClick={onClose}>Cerrar</button>
+        <button type="button" className="cerrar" onClick={onClose}>Cerrar</button>
       </div>
       {error && <div className="message">{error}</div>}
       {!error && loading && <div className="message">Cargando documento…</div>}
