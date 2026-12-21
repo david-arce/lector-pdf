@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { actualizarUsuario, cambiarMiPassword, crearUsuario, listarUsuarios } from "../api.js";
+import ImportarUsuarios from "./ImportarUsuarios.jsx";
 
 const VACIO = { identificacion: "", nombre: "", rol: "lector", password: "" };
 const MIN = 8;
@@ -133,6 +134,8 @@ export default function Usuarios({ usuarioActual }) {
         <button type="submit" className="btn-small">Agregar</button>
       </form>
       <div className={error ? "error" : "success"}>{error || ok}</div>
+
+      <ImportarUsuarios onImportado={cargar} />
 
       {usuarios === null && !error && <p className="empty">Cargando…</p>}
       {usuarios?.length > 0 && (

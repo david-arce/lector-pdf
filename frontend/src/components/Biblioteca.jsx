@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { eliminarDocumento, listarDocumentos } from "../api.js";
+import { eliminarDocumento, guardarDocumento, listarDocumentos } from "../api.js";
 import SubirPdf from "./SubirPdf.jsx";
 import Usuarios from "./Usuarios.jsx";
 import Actividad from "./Actividad.jsx";
@@ -14,6 +14,7 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
   const [docs, setDocs] = useState(null);
   const [error, setError] = useState("");
   const [pestana, setPestana] = useState("documentos");
+  const [descargando, setDescargando] = useState(null); // id del documento en descarga
 
   const cargar = useCallback(() => {
     listarDocumentos().then((d) => { setDocs(d); setError(""); }).catch((e) => setError(e.message));
@@ -25,6 +26,14 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
     if (!confirm(`¿Eliminar “${doc.nombre}”? Los lectores ya no podrán verlo.`)) return;
     try { await eliminarDocumento(doc.id); cargar(); }
     catch (e) { setError(e.message); }
+  };
+
+  const descargar = async (doc) => {
+    setError("");
+    setDescargando(doc.id);
+    try { await guardarDocumento(doc); }
+    catch (e) { setError(e.message); }
+    finally { setDescargando(null); }
   };
 
   return (
@@ -64,7 +73,7 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
         )}
 
         <h1 className={esAdmin ? "section-title" : ""}>Documentos</h1>
-        {!esAdmin && <p className="sub">Selecciona un documento para verlo en modo solo lectura.</p>}
+        {!esAdmin && <p className="sub">Abre un documento en el visor o descárgalo.</p>}
         <div className="error">{error}</div>
 
         {docs === null && !error && <p className="empty">Cargando…</p>}
@@ -80,6 +89,9 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
                   <span className="doc-meta">{fmtFecha(d.fecha)} · {fmtTamano(d.tamano)}</span>
                 </div>
                 <button type="button" className="btn-small" onClick={() => onAbrir(d)}>Ver</button>
+                <button type="button" className="btn-small ghost" disabled={descargando === d.id} onClick={() => descargar(d)}>
+                  {descargando === d.id ? "Descargando…" : "Descargar"}
+                </button>
                 {esAdmin && (
                   <button type="button" className="btn-small danger" onClick={() => eliminar(d)}>Eliminar</button>
                 )}

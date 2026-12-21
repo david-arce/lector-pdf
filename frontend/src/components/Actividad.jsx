@@ -8,10 +8,12 @@ const ACCIONES = {
   bloqueo_por_intentos: "Bloqueado por intentos fallidos",
   cambiar_password: "Cambió su contraseña",
   ver_documento: "Vio documento",
+  descargar_documento: "Descargó documento",
   subir_documento: "Subió documento",
   eliminar_documento: "Eliminó documento",
   admin_por_comando: "Administrador creado por comando",
   crear_usuario: "Creó usuario",
+  importar_usuarios: "Importó usuarios desde Excel",
   modificar_usuario: "Modificó usuario",
   eliminar_usuario: "Eliminó usuario",
 };

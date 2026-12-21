@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inicializar, query, registrar } from "./db.js";
 import { hashPassword, passwordValida, PASSWORD_MIN, verificarPassword } from "./auth.js";
+import { ErrorExcel, leerUsuarios } from "./importar-usuarios.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // API_PORT para desarrollo local; en Railway (y la mayoría de hostings) el puerto llega en PORT.
@@ -12,6 +13,7 @@ const PORT = process.env.API_PORT || process.env.PORT || 3001;
 const DIST_DIR = path.join(__dirname, "..", "frontend", "dist");
 const SESION_HORAS = 8;
 const MAX_MB = 50;
+const MAX_EXCEL_MB = 2;
 const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ES_ID = /^\d{5,20}$/;
 const MAX_INTENTOS = 5; // intentos de contraseña antes de bloquear
@@ -137,6 +139,16 @@ app.get("/api/documentos/:id", autenticar, async (req, res) => {
   res.send(rows[0].contenido);
 });
 
+// Descargar el archivo original: cualquier usuario con sesión.
+app.get("/api/documentos/:id/descargar", autenticar, async (req, res) => {
+  if (!ES_UUID.test(req.params.id)) return res.status(404).json({ error: "Documento no encontrado." });
+  const { rows } = await query("SELECT nombre, contenido FROM documentos WHERE id = $1", [req.params.id]);
+  if (!rows[0]) return res.status(404).json({ error: "Documento no encontrado." });
+  await registrar(req.usuario, "descargar_documento", { documentoId: req.params.id, detalle: rows[0].nombre });
+  res.attachment(rows[0].nombre).set({ "Content-Type": "application/pdf", "Cache-Control": "no-store" });
+  res.send(rows[0].contenido);
+});
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024 } });
 
 app.post("/api/documentos", autenticar, soloAdmin, upload.single("archivo"), async (req, res) => {
@@ -187,6 +199,32 @@ app.post("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
   if (!rows[0]) return res.status(409).json({ error: "Ya existe un usuario con ese ID." });
   await registrar(req.usuario, "crear_usuario", { detalle: `${identificacion} (${rol})` });
   res.status(201).json(rows[0]);
+});
+
+// Agrega lectores desde un Excel. Las filas con error se informan y no impiden agregar las demás.
+const uploadExcel = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_EXCEL_MB * 1024 * 1024 } });
+
+app.post("/api/usuarios/importar", autenticar, soloAdmin, uploadExcel.single("excel"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No se recibió ningún archivo." });
+  let leido;
+  try {
+    leido = await leerUsuarios(req.file.buffer);
+  } catch (err) {
+    if (err instanceof ErrorExcel) return res.status(400).json({ error: err.message });
+    throw err;
+  }
+  const { usuarios, errores } = leido;
+  const { rowCount: creados } = await query(
+    `INSERT INTO usuarios (identificacion, nombre, rol)
+     SELECT identificacion, nombre, 'lector' FROM unnest($1::text[], $2::text[]) AS t(identificacion, nombre)
+     ON CONFLICT (identificacion) DO NOTHING`,
+    [usuarios.map((u) => u.identificacion), usuarios.map((u) => u.nombre)]
+  );
+  const existentes = usuarios.length - creados;
+  await registrar(req.usuario, "importar_usuarios", {
+    detalle: `${creados} agregados, ${existentes} ya existían, ${errores.length} con error`,
+  });
+  res.json({ creados, existentes, errores });
 });
 
 app.patch("/api/usuarios/:id", autenticar, soloAdmin, async (req, res) => {
@@ -241,7 +279,10 @@ app.get("/api/actividad", autenticar, soloAdmin, async (req, res) => {
 if (existsSync(DIST_DIR)) app.use(express.static(DIST_DIR));
 
 app.use((err, req, res, next) => {
-  if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: `El archivo supera el máximo de ${MAX_MB} MB.` });
+  if (err.code === "LIMIT_FILE_SIZE") {
+    const max = err.field === "excel" ? MAX_EXCEL_MB : MAX_MB;
+    return res.status(413).json({ error: `El archivo supera el máximo de ${max} MB.` });
+  }
   console.error(err);
   res.status(500).json({ error: "Error interno del servidor." });
 });

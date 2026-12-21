@@ -2,8 +2,8 @@
 
 Aplicación web para publicar documentos PDF y consultarlos en pantalla completa en modo **solo lectura**, con acceso controlado por número de identificación (ID).
 
-- **Administrador:** entra con su ID **y contraseña**. Sube y elimina PDFs, gestiona usuarios (agregar, cambiar rol, activar o desactivar, restablecer contraseñas) y consulta el registro de actividad.
-- **Lector:** entra solo con su ID. Ve la lista de documentos y los abre en el visor de solo lectura. No puede subir, eliminar ni descargar.
+- **Administrador:** entra con su ID **y contraseña**. Sube, descarga y elimina PDFs, gestiona usuarios (agregar uno a uno o desde Excel, cambiar rol, activar o desactivar, restablecer contraseñas) y consulta el registro de actividad.
+- **Lector:** entra solo con su ID. Ve la lista de documentos y los abre en el visor o los descarga. No puede subir, modificar ni eliminar.
 
 El visor dibuja cada página como imagen (sin texto seleccionable), sin botones de descarga ni impresión, y bloquea el clic derecho y los atajos Ctrl+S, Ctrl+P, Ctrl+C y Ctrl+A.
 
@@ -113,6 +113,19 @@ La aplicación queda en <http://localhost:3001>.
 | `pnpm build` | Compila el frontend para producción |
 | `pnpm start` | Arranca el backend (sirve también el frontend compilado) |
 
+## Agregar lectores desde Excel
+
+En la pestaña **Usuarios**, el administrador puede descargar la plantilla (`frontend/public/plantilla-usuarios.xlsx`), llenarla y subirla. La pantalla incluye una guía y la plantilla tiene otra en su segunda hoja.
+
+| Columna | Obligatoria | Formato |
+|---|---|---|
+| Número de ID | Sí | 5 a 20 dígitos, sin puntos ni letras (formato Texto, para conservar los ceros iniciales) |
+| Nombre | No | Hasta 120 caracteres |
+
+- Todos se agregan como lectores; los ID que ya existen no se modifican.
+- Las filas con errores se muestran con su número de fila y el resto se agrega igualmente.
+- Máximo 5000 filas y 2 MB, solo `.xlsx`.
+
 ## Despliegue en Railway
 
 Se despliega como **un solo servicio**: el backend entrega la página compilada y la API desde el mismo dominio.
@@ -149,5 +162,5 @@ Ejecuta `pnpm crear-admin` con el mismo ID y confirma: le asigna una contraseña
 
 - Los administradores necesitan contraseña (guardada cifrada con scrypt). Tras 5 intentos fallidos la cuenta se bloquea 15 minutos.
 - Los lectores entran solo con su número de ID: quien conozca el ID de un lector puede ver los documentos.
-- "Solo lectura" dificulta copiar el documento, pero no lo impide del todo: un usuario con conocimientos técnicos puede obtener el PDF desde las herramientas del navegador, y nada evita una captura de pantalla.
+- "Solo lectura" significa que los lectores no pueden cambiar lo publicado. Sí pueden descargar el PDF original y, con el archivo descargado, copiarlo, imprimirlo o reenviarlo.
 - Tamaño máximo por PDF: 50 MB.

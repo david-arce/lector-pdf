@@ -60,7 +60,24 @@ export async function subirDocumento(file) {
 
 export const eliminarDocumento = (id) => request(`/documentos/${id}`, { method: "DELETE" });
 
+// Descarga el PDF original y lo guarda con su nombre.
+export async function guardarDocumento(doc) {
+  const url = URL.createObjectURL(await (await request(`/documentos/${doc.id}/descargar`)).blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = doc.nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 // ----- Solo administrador -----
+// Devuelve { creados, existentes, errores: [{ fila, valor, motivo }] }
+export async function importarUsuarios(file) {
+  const fd = new FormData();
+  fd.append("excel", file);
+  return (await request("/usuarios/importar", { method: "POST", body: fd })).json();
+}
+
 export const listarUsuarios = async () => (await request("/usuarios")).json();
 
 export async function crearUsuario(datos) {
