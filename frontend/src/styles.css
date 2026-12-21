@@ -115,3 +115,15 @@ a.btn-small { border-radius: 8px; font-weight: 600; text-decoration: none; }
 .import-box summary { cursor: pointer; color: var(--primary); font-weight: 600; }
 .import-box details ol, .import-box details ul { margin: 8px 0; padding-left: 20px; line-height: 1.5; }
 .import-errors { max-height: 200px; overflow: auto; margin: 6px 0 0; padding-left: 20px; font-size: .85rem; }
+
+/* Todo el recuadro del documento es un botón; los demás botones quedan por encima */
+.doc-row { position: relative; transition: background .15s; }
+.doc-row:hover { background: #f0f5fd; }
+.doc-row:first-child, .doc-row:first-child .doc-open::after { border-top-left-radius: 9px; border-top-right-radius: 9px; }
+.doc-row:last-child, .doc-row:last-child .doc-open::after { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
+.doc-open { background: none; color: inherit; padding: 0; text-align: left; font-weight: 400; }
+.doc-open .doc-name { max-width: 100%; }
+.doc-open::after { content: ""; position: absolute; inset: 0; }
+.doc-open:focus-visible { outline: none; }
+.doc-open:focus-visible::after { outline: 2px solid var(--primary); outline-offset: -2px; }
+.doc-row .btn-small { position: relative; z-index: 1; }

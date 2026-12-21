@@ -83,11 +83,12 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
         {docs?.length > 0 && (
           <ul className="doc-list">
             {docs.map((d) => (
-              <li key={d.id}>
-                <div className="doc-info">
+              <li key={d.id} className="doc-row">
+                {/* Ocupa todo el recuadro (ver .doc-open en styles.css): un clic en cualquier parte abre el documento */}
+                <button type="button" className="doc-info doc-open" title={`Abrir ${d.nombre}`} onClick={() => onAbrir(d)}>
                   <span className="doc-name">{d.nombre}</span>
                   <span className="doc-meta">{fmtFecha(d.fecha)} · {fmtTamano(d.tamano)}</span>
-                </div>
+                </button>
                 <button type="button" className="btn-small" onClick={() => onAbrir(d)}>Ver</button>
                 <button type="button" className="btn-small ghost" disabled={descargando === d.id} onClick={() => descargar(d)}>
                   {descargando === d.id ? "Descargando…" : "Descargar"}
