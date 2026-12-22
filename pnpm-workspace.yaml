@@ -4,3 +4,10 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+  - "@prisma/engines"
+  - prisma
+
+# Dependencias internas de Prisma: se fuerzan versiones sin vulnerabilidades conocidas.
+overrides:
+  effect: ^3.22.1
+  mysql2: ^3.25.0

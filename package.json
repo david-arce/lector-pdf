@@ -5,7 +5,8 @@
     "dev": "pnpm --parallel -r run dev",
     "build": "pnpm --filter frontend run build",
     "start": "pnpm --filter backend run start",
-    "crear-admin": "pnpm -C backend run crear-admin"
+    "crear-admin": "pnpm -C backend run crear-admin",
+    "nueva-migracion": "pnpm -C backend run nueva-migracion"
   },
   "packageManager": "pnpm@10.30.3"
 }

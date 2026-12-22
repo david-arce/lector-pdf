@@ -1,0 +1,97 @@
+// Tablas de la aplicación. Para cambiarlas: edita este archivo y ejecuta "pnpm nueva-migracion nombre_del_cambio".
+// Las reglas CHECK (formato del ID, roles, estados) solo están en las migraciones: Prisma no las representa aquí.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Personas con acceso. rol: 'admin' sube/elimina documentos y gestiona usuarios; 'lector' solo lee.
+model Usuario {
+  id                Int       @id @default(autoincrement())
+  identificacion    String    @unique @db.VarChar(20)
+  nombre            String?   @db.VarChar(120)
+  rol               String    @db.VarChar(10)
+  activo            Boolean   @default(true)
+  creado_en         DateTime  @default(now()) @db.Timestamptz(6)
+  /// Solo los administradores tienen contraseña.
+  password_hash     String?
+  intentos_fallidos Int       @default(0)
+  bloqueado_hasta   DateTime? @db.Timestamptz(6)
+
+  documentos Documento[]
+  sesiones   Sesion[]
+  actividad  Actividad[]
+
+  @@map("usuarios")
+}
+
+/// Los PDF se guardan dentro de la base de datos (columna contenido).
+model Documento {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nombre     String   @db.VarChar(255)
+  tamano     Int
+  contenido  Bytes
+  subido_por Int?
+  creado_en  DateTime @default(now()) @db.Timestamptz(6)
+
+  usuario Usuario? @relation(fields: [subido_por], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@map("documentos")
+}
+
+/// Sesiones abiertas (sobreviven a reinicios del servidor).
+model Sesion {
+  token      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  usuario_id Int
+  creada_en  DateTime @default(now()) @db.Timestamptz(6)
+  expira_en  DateTime @db.Timestamptz(6)
+
+  usuario Usuario @relation(fields: [usuario_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([expira_en], map: "sesiones_expira_idx")
+  @@map("sesiones")
+}
+
+/// Quién entró, qué documento vio, subió o eliminó, etc.
+/// documento_id no es clave foránea para que el historial se conserve al borrar un documento.
+model Actividad {
+  id             BigInt   @id @default(autoincrement())
+  usuario_id     Int?
+  identificacion String?  @db.VarChar(20)
+  accion         String   @db.VarChar(30)
+  documento_id   String?  @db.Uuid
+  detalle        String?
+  creado_en      DateTime @default(now()) @db.Timestamptz(6)
+
+  usuario Usuario? @relation(fields: [usuario_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([creado_en(sort: Desc)], map: "registro_actividad_fecha_idx")
+  @@map("registro_actividad")
+}
+
+/// Ajustes generales (una sola fila). lectores_hasta: desde esa fecha ningún lector puede entrar; null = sin cierre.
+model Configuracion {
+  id             Boolean   @id @default(true)
+  lectores_hasta DateTime? @db.Timestamptz(6)
+
+  @@map("configuracion")
+}
+
+/// Envíos programados del informe de ingresos. estado: 'pendiente', 'enviando', 'enviado' o 'error'.
+model EnvioInforme {
+  id         Int       @id @default(autoincrement())
+  correo     String    @db.VarChar(254)
+  enviar_en  DateTime  @db.Timestamptz(6)
+  estado     String    @default("pendiente") @db.VarChar(10)
+  intentos   Int       @default(0)
+  error      String?
+  tomado_en  DateTime? @db.Timestamptz(6)
+  enviado_en DateTime? @db.Timestamptz(6)
+  creado_en  DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("envios_informe")
+}

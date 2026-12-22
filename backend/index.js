@@ -3,10 +3,13 @@ import multer from "multer";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inicializar, query, registrar } from "./db.js";
+import { prisma, registrar } from "./db.js";
+import { migrar } from "./migrar.js";
 import { hashPassword, passwordValida, PASSWORD_MIN, verificarPassword } from "./auth.js";
 import { ErrorExcel, leerUsuarios } from "./importar-usuarios.js";
 import { docxAPdf, ErrorConversion, esDocx } from "./convertir-docx.js";
+import { fechaLocal, frecuenciaIngresos, informePdf } from "./informe.js";
+import { correoConfigurado, iniciarEnvios } from "./envios.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // API_PORT para desarrollo local; en Railway (y la mayoría de hostings) el puerto llega en PORT.
@@ -19,20 +22,29 @@ const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ES_ID = /^\d{5,20}$/;
 const MAX_INTENTOS = 5; // intentos de contraseña antes de bloquear
 const BLOQUEO_MIN = 15; // minutos de bloqueo
+const ERROR_CIERRE = "El acceso para lectores está cerrado.";
 const ERROR_PW = `La contraseña debe tener entre ${PASSWORD_MIN} y 128 caracteres.`;
 
 // ---------- Autenticación ----------
+// Fecha de cierre para los lectores (null = sin cierre) y si ya se cumplió.
+const estadoAcceso = (c) => {
+  const hasta = c?.lectores_hasta ?? null;
+  return { hasta, cerrado: hasta !== null && hasta <= new Date() };
+};
+const accesoLectores = async () => estadoAcceso(await prisma.configuracion.findUnique({ where: { id: true } }));
+
 async function autenticar(req, res, next) {
   const token = req.get("Authorization")?.replace(/^Bearer /, "");
   if (!token || !ES_UUID.test(token)) return res.status(401).json({ error: "Sesión no válida o expirada." });
-  const { rows } = await query(
-    `SELECT u.id, u.identificacion, u.nombre, u.rol
-       FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id
-      WHERE s.token = $1 AND s.expira_en > now() AND u.activo`,
-    [token]
-  );
-  if (!rows[0]) return res.status(401).json({ error: "Sesión no válida o expirada." });
-  req.usuario = rows[0];
+  const sesion = await prisma.sesion.findFirst({
+    where: { token, expira_en: { gt: new Date() }, usuario: { activo: true } },
+    select: { usuario: { select: { id: true, identificacion: true, nombre: true, rol: true } } },
+  });
+  if (!sesion) return res.status(401).json({ error: "Sesión no válida o expirada." });
+  if (sesion.usuario.rol === "lector" && (await accesoLectores()).cerrado) {
+    return res.status(401).json({ error: ERROR_CIERRE });
+  }
+  req.usuario = sesion.usuario;
   req.token = token;
   next();
 }
@@ -41,6 +53,12 @@ function soloAdmin(req, res, next) {
   if (req.usuario.rol !== "admin") return res.status(403).json({ error: "Solo el administrador puede hacer esto." });
   next();
 }
+
+// delete() falla con P2025 si la fila no existe: se trata como "nada eliminado".
+const nullSiNoExiste = (err) => {
+  if (err.code === "P2025") return null;
+  throw err;
+};
 
 const publico = (u) => ({ id: u.identificacion, nombre: u.nombre, rol: u.rol });
 
@@ -52,11 +70,17 @@ app.post("/api/login", async (req, res) => {
   const id = String(req.body?.id ?? "").trim();
   if (!ES_ID.test(id)) return res.status(400).json({ error: "Ingresa un número de identificación válido." });
 
-  const { rows } = await query("SELECT * FROM usuarios WHERE identificacion = $1 AND activo", [id]);
-  const usuario = rows[0];
+  const usuario = await prisma.usuario.findUnique({ where: { identificacion: id, activo: true } });
   if (!usuario) {
     await registrar(null, "login_denegado", { identificacion: id });
     return res.status(403).json({ error: "Acceso denegado: ID no autorizado." });
+  }
+
+  if (usuario.rol === "lector") {
+    if ((await accesoLectores()).cerrado) {
+      await registrar(usuario, "login_denegado", { detalle: "Acceso de lectores cerrado" });
+      return res.status(403).json({ error: ERROR_CIERRE });
+    }
   }
 
   // Los administradores necesitan además su contraseña.
@@ -64,45 +88,55 @@ app.post("/api/login", async (req, res) => {
     if (!usuario.password_hash) {
       return res.status(403).json({ error: "Este administrador aún no tiene contraseña configurada." });
     }
-    if (usuario.bloqueado_hasta && new Date(usuario.bloqueado_hasta) > new Date()) {
-      const min = Math.ceil((new Date(usuario.bloqueado_hasta) - new Date()) / 60000);
+    if (usuario.bloqueado_hasta > new Date()) {
+      const min = Math.ceil((usuario.bloqueado_hasta - new Date()) / 60000);
       return res.status(429).json({ error: `Demasiados intentos fallidos. Intenta de nuevo en ${min} min.` });
     }
     const password = req.body?.password;
     if (!password) return res.json({ requierePassword: true }); // primer paso: pedir la contraseña
 
     if (!(await verificarPassword(password, usuario.password_hash))) {
-      const { rows: [r] } = await query(
-        `UPDATE usuarios
-            SET intentos_fallidos = CASE WHEN intentos_fallidos + 1 >= $2 THEN 0 ELSE intentos_fallidos + 1 END,
-                bloqueado_hasta   = CASE WHEN intentos_fallidos + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE NULL END
-          WHERE id = $1
-          RETURNING bloqueado_hasta`,
-        [usuario.id, MAX_INTENTOS, BLOQUEO_MIN]
-      );
-      await registrar(usuario, r.bloqueado_hasta ? "bloqueo_por_intentos" : "password_incorrecta");
+      // increment es atómico: los intentos simultáneos también cuentan.
+      const { intentos_fallidos } = await prisma.usuario.update({
+        where: { id: usuario.id },
+        data: { intentos_fallidos: { increment: 1 } },
+        select: { intentos_fallidos: true },
+      });
+      const bloqueado = intentos_fallidos >= MAX_INTENTOS;
+      if (bloqueado) {
+        await prisma.usuario.update({
+          where: { id: usuario.id },
+          data: { intentos_fallidos: 0, bloqueado_hasta: new Date(Date.now() + BLOQUEO_MIN * 60_000) },
+          select: { id: true },
+        });
+      }
+      await registrar(usuario, bloqueado ? "bloqueo_por_intentos" : "password_incorrecta");
       return res.status(403).json({
-        error: r.bloqueado_hasta
+        error: bloqueado
           ? `Demasiados intentos fallidos. Intenta de nuevo en ${BLOQUEO_MIN} min.`
           : "Contraseña incorrecta.",
       });
     }
-    await query("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = $1", [usuario.id]);
+    await prisma.usuario.update({
+      where: { id: usuario.id },
+      data: { intentos_fallidos: 0, bloqueado_hasta: null },
+      select: { id: true },
+    });
   }
 
-  await query("DELETE FROM sesiones WHERE expira_en < now()");
-  const s = await query(
-    `INSERT INTO sesiones (usuario_id, expira_en) VALUES ($1, now() + make_interval(hours => $2)) RETURNING token`,
-    [usuario.id, SESION_HORAS]
-  );
+  await prisma.sesion.deleteMany({ where: { expira_en: { lt: new Date() } } });
+  const { token } = await prisma.sesion.create({
+    data: { usuario_id: usuario.id, expira_en: new Date(Date.now() + SESION_HORAS * 3_600_000) },
+    select: { token: true },
+  });
   await registrar(usuario, "login");
-  res.json({ token: s.rows[0].token, ...publico(usuario) });
+  res.json({ token, ...publico(usuario) });
 });
 
 app.get("/api/me", autenticar, (req, res) => res.json(publico(req.usuario)));
 
 app.post("/api/logout", autenticar, async (req, res) => {
-  await query("DELETE FROM sesiones WHERE token = $1", [req.token]);
+  await prisma.sesion.deleteMany({ where: { token: req.token } });
   res.json({ ok: true });
 });
 
@@ -110,44 +144,49 @@ app.post("/api/logout", autenticar, async (req, res) => {
 app.post("/api/me/password", autenticar, soloAdmin, async (req, res) => {
   const { actual, nueva } = req.body ?? {};
   if (!passwordValida(nueva)) return res.status(400).json({ error: ERROR_PW });
-  const { rows } = await query("SELECT password_hash FROM usuarios WHERE id = $1", [req.usuario.id]);
-  if (!(await verificarPassword(actual, rows[0]?.password_hash))) {
+  const yo = await prisma.usuario.findUnique({ where: { id: req.usuario.id }, select: { password_hash: true } });
+  if (!(await verificarPassword(actual, yo?.password_hash))) {
     return res.status(403).json({ error: "La contraseña actual no es correcta." });
   }
-  await query("UPDATE usuarios SET password_hash = $2 WHERE id = $1", [req.usuario.id, await hashPassword(nueva)]);
+  await prisma.usuario.update({
+    where: { id: req.usuario.id },
+    data: { password_hash: await hashPassword(nueva) },
+    select: { id: true },
+  });
   // Cierra sus otras sesiones abiertas; conserva la actual.
-  await query("DELETE FROM sesiones WHERE usuario_id = $1 AND token <> $2", [req.usuario.id, req.token]);
+  await prisma.sesion.deleteMany({ where: { usuario_id: req.usuario.id, token: { not: req.token } } });
   await registrar(req.usuario, "cambiar_password");
   res.json({ ok: true });
 });
 
 // ----- Documentos -----
+const buscarPdf = (id) => prisma.documento.findUnique({ where: { id }, select: { nombre: true, contenido: true } });
+
 app.get("/api/documentos", autenticar, async (req, res) => {
-  const { rows } = await query(
-    `SELECT d.id, d.nombre, d.tamano, d.creado_en AS fecha, u.identificacion AS "subidoPor"
-       FROM documentos d LEFT JOIN usuarios u ON u.id = d.subido_por
-      ORDER BY d.creado_en DESC`
-  );
-  res.json(rows);
+  const docs = await prisma.documento.findMany({
+    select: { id: true, nombre: true, tamano: true, creado_en: true, usuario: { select: { identificacion: true } } },
+    orderBy: { creado_en: "desc" },
+  });
+  res.json(docs.map(({ creado_en, usuario, ...d }) => ({ ...d, fecha: creado_en, subidoPor: usuario?.identificacion ?? null })));
 });
 
 app.get("/api/documentos/:id", autenticar, async (req, res) => {
   if (!ES_UUID.test(req.params.id)) return res.status(404).json({ error: "Documento no encontrado." });
-  const { rows } = await query("SELECT nombre, contenido FROM documentos WHERE id = $1", [req.params.id]);
-  if (!rows[0]) return res.status(404).json({ error: "Documento no encontrado." });
-  await registrar(req.usuario, "ver_documento", { documentoId: req.params.id, detalle: rows[0].nombre });
+  const doc = await buscarPdf(req.params.id);
+  if (!doc) return res.status(404).json({ error: "Documento no encontrado." });
+  await registrar(req.usuario, "ver_documento", { documentoId: req.params.id, detalle: doc.nombre });
   res.set({ "Content-Type": "application/pdf", "Content-Disposition": "inline", "Cache-Control": "no-store" });
-  res.send(rows[0].contenido);
+  res.send(Buffer.from(doc.contenido));
 });
 
-// Descargar el archivo original: cualquier usuario con sesión.
-app.get("/api/documentos/:id/descargar", autenticar, async (req, res) => {
+// Descargar el archivo original: solo administradores.
+app.get("/api/documentos/:id/descargar", autenticar, soloAdmin, async (req, res) => {
   if (!ES_UUID.test(req.params.id)) return res.status(404).json({ error: "Documento no encontrado." });
-  const { rows } = await query("SELECT nombre, contenido FROM documentos WHERE id = $1", [req.params.id]);
-  if (!rows[0]) return res.status(404).json({ error: "Documento no encontrado." });
-  await registrar(req.usuario, "descargar_documento", { documentoId: req.params.id, detalle: rows[0].nombre });
-  res.attachment(rows[0].nombre).set({ "Content-Type": "application/pdf", "Cache-Control": "no-store" });
-  res.send(rows[0].contenido);
+  const doc = await buscarPdf(req.params.id);
+  if (!doc) return res.status(404).json({ error: "Documento no encontrado." });
+  await registrar(req.usuario, "descargar_documento", { documentoId: req.params.id, detalle: doc.nombre });
+  res.attachment(doc.nombre).set({ "Content-Type": "application/pdf", "Cache-Control": "no-store" });
+  res.send(Buffer.from(doc.contenido));
 });
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_MB * 1024 * 1024 } });
@@ -173,32 +212,40 @@ app.post("/api/documentos", autenticar, soloAdmin, upload.single("archivo"), asy
   }
   if (pdf.subarray(0, 5).toString() !== "%PDF-") return res.status(400).json({ error: "El archivo no es un PDF válido." });
 
-  const { rows } = await query(
-    `INSERT INTO documentos (nombre, tamano, contenido, subido_por) VALUES ($1, $2, $3, $4)
-     RETURNING id, nombre, tamano, creado_en AS fecha`,
-    [nombre, pdf.length, pdf, req.usuario.id]
-  );
+  const { creado_en, ...doc } = await prisma.documento.create({
+    data: { nombre, tamano: pdf.length, contenido: pdf, subido_por: req.usuario.id },
+    select: { id: true, nombre: true, tamano: true, creado_en: true },
+  });
   await registrar(req.usuario, "subir_documento", {
-    documentoId: rows[0].id,
+    documentoId: doc.id,
     detalle: esWord ? `${nombre} (convertido desde .docx)` : nombre,
   });
-  res.status(201).json(rows[0]);
+  res.status(201).json({ ...doc, fecha: creado_en });
 });
 
 app.delete("/api/documentos/:id", autenticar, soloAdmin, async (req, res) => {
   if (!ES_UUID.test(req.params.id)) return res.status(404).json({ error: "Documento no encontrado." });
-  const { rows } = await query("DELETE FROM documentos WHERE id = $1 RETURNING nombre", [req.params.id]);
-  if (!rows[0]) return res.status(404).json({ error: "Documento no encontrado." });
-  await registrar(req.usuario, "eliminar_documento", { documentoId: req.params.id, detalle: rows[0].nombre });
+  const doc = await prisma.documento
+    .delete({ where: { id: req.params.id }, select: { nombre: true } })
+    .catch(nullSiNoExiste);
+  if (!doc) return res.status(404).json({ error: "Documento no encontrado." });
+  await registrar(req.usuario, "eliminar_documento", { documentoId: req.params.id, detalle: doc.nombre });
   res.json({ ok: true });
 });
 
 // ----- Usuarios (solo administrador) -----
-const CAMPOS_USUARIO = `id, identificacion, nombre, rol, activo, creado_en, password_hash IS NOT NULL AS "tienePassword"`;
+const CAMPOS_USUARIO = {
+  id: true, identificacion: true, nombre: true, rol: true, activo: true, creado_en: true, password_hash: true,
+};
+// La contraseña cifrada nunca sale del servidor: solo se informa si existe.
+const usuarioParaAdmin = ({ password_hash, ...u }) => ({ ...u, tienePassword: password_hash !== null });
 
 app.get("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
-  const { rows } = await query(`SELECT ${CAMPOS_USUARIO} FROM usuarios ORDER BY rol, identificacion`);
-  res.json(rows);
+  const usuarios = await prisma.usuario.findMany({
+    select: CAMPOS_USUARIO,
+    orderBy: [{ rol: "asc" }, { identificacion: "asc" }],
+  });
+  res.json(usuarios.map(usuarioParaAdmin));
 });
 
 app.post("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
@@ -209,15 +256,16 @@ app.post("/api/usuarios", autenticar, soloAdmin, async (req, res) => {
   if (!["admin", "lector"].includes(rol)) return res.status(400).json({ error: "Rol no válido." });
   if (rol === "admin" && !passwordValida(password)) return res.status(400).json({ error: ERROR_PW });
 
-  const { rows } = await query(
-    `INSERT INTO usuarios (identificacion, nombre, rol, password_hash) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (identificacion) DO NOTHING
-     RETURNING ${CAMPOS_USUARIO}`,
-    [identificacion, nombre, rol, rol === "admin" ? await hashPassword(password) : null]
-  );
-  if (!rows[0]) return res.status(409).json({ error: "Ya existe un usuario con ese ID." });
+  const password_hash = rol === "admin" ? await hashPassword(password) : null;
+  let creado;
+  try {
+    creado = await prisma.usuario.create({ data: { identificacion, nombre, rol, password_hash }, select: CAMPOS_USUARIO });
+  } catch (err) {
+    if (err.code === "P2002") return res.status(409).json({ error: "Ya existe un usuario con ese ID." });
+    throw err;
+  }
   await registrar(req.usuario, "crear_usuario", { detalle: `${identificacion} (${rol})` });
-  res.status(201).json(rows[0]);
+  res.status(201).json(usuarioParaAdmin(creado));
 });
 
 // Agrega lectores desde un Excel. Las filas con error se informan y no impiden agregar las demás.
@@ -233,12 +281,10 @@ app.post("/api/usuarios/importar", autenticar, soloAdmin, uploadExcel.single("ex
     throw err;
   }
   const { usuarios, errores } = leido;
-  const { rowCount: creados } = await query(
-    `INSERT INTO usuarios (identificacion, nombre, rol)
-     SELECT identificacion, nombre, 'lector' FROM unnest($1::text[], $2::text[]) AS t(identificacion, nombre)
-     ON CONFLICT (identificacion) DO NOTHING`,
-    [usuarios.map((u) => u.identificacion), usuarios.map((u) => u.nombre)]
-  );
+  const { count: creados } = await prisma.usuario.createMany({
+    data: usuarios.map(({ identificacion, nombre }) => ({ identificacion, nombre, rol: "lector" })),
+    skipDuplicates: true,
+  });
   const existentes = usuarios.length - creados;
   await registrar(req.usuario, "importar_usuarios", {
     detalle: `${creados} agregados, ${existentes} ya existían, ${errores.length} con error`,
@@ -256,7 +302,7 @@ app.patch("/api/usuarios/:id", autenticar, soloAdmin, async (req, res) => {
   if (rol !== undefined && !["admin", "lector"].includes(rol)) return res.status(400).json({ error: "Rol no válido." });
   if (password !== undefined && !passwordValida(password)) return res.status(400).json({ error: ERROR_PW });
 
-  const { rows: [actual] } = await query("SELECT rol, password_hash FROM usuarios WHERE id = $1", [id]);
+  const actual = await prisma.usuario.findUnique({ where: { id }, select: { rol: true, password_hash: true } });
   if (!actual) return res.status(404).json({ error: "Usuario no encontrado." });
 
   const nuevoRol = rol ?? actual.rol;
@@ -266,32 +312,101 @@ app.patch("/api/usuarios/:id", autenticar, soloAdmin, async (req, res) => {
   }
   if (nuevoRol === "lector") hash = null; // los lectores no usan contraseña
 
-  const { rows } = await query(
-    `UPDATE usuarios
-        SET activo = COALESCE($2, activo), rol = $3, password_hash = $4,
-            intentos_fallidos = 0, bloqueado_hasta = NULL
-      WHERE id = $1
-      RETURNING ${CAMPOS_USUARIO}`,
-    [id, activo ?? null, nuevoRol, hash]
-  );
+  const modificado = await prisma.usuario.update({
+    where: { id },
+    data: { activo, rol: nuevoRol, password_hash: hash, intentos_fallidos: 0, bloqueado_hasta: null },
+    select: CAMPOS_USUARIO,
+  });
   // Cerrar sus sesiones para que el cambio aplique de inmediato.
-  await query("DELETE FROM sesiones WHERE usuario_id = $1", [id]);
+  await prisma.sesion.deleteMany({ where: { usuario_id: id } });
   const cambio = [
     activo !== undefined && (activo ? "activado" : "desactivado"),
     rol && rol !== actual.rol && `rol ${rol}`,
     password !== undefined && "contraseña restablecida",
   ].filter(Boolean).join(", ");
-  await registrar(req.usuario, "modificar_usuario", { detalle: `${rows[0].identificacion}: ${cambio}` });
-  res.json(rows[0]);
+  await registrar(req.usuario, "modificar_usuario", { detalle: `${modificado.identificacion}: ${cambio}` });
+  res.json(usuarioParaAdmin(modificado));
 });
 
 // ----- Actividad (solo administrador) -----
 app.get("/api/actividad", autenticar, soloAdmin, async (req, res) => {
-  const { rows } = await query(
-    `SELECT id, identificacion, accion, detalle, creado_en FROM registro_actividad
-      ORDER BY creado_en DESC LIMIT 200`
-  );
-  res.json(rows);
+  const actividad = await prisma.actividad.findMany({
+    select: { id: true, identificacion: true, accion: true, detalle: true, creado_en: true },
+    orderBy: { creado_en: "desc" },
+    take: 200,
+  });
+  res.json(actividad.map((a) => ({ ...a, id: String(a.id) }))); // BigInt no se puede enviar como JSON
+});
+
+app.get("/api/frecuencia", autenticar, soloAdmin, async (req, res) => res.json(await frecuenciaIngresos()));
+
+app.get("/api/informe", autenticar, soloAdmin, async (req, res) => {
+  const pdf = await informePdf();
+  res.attachment("informe-ingresos.pdf").set({ "Content-Type": "application/pdf", "Cache-Control": "no-store" });
+  res.send(pdf);
+});
+
+// Convierte la fecha recibida; undefined si no es válida.
+function leerFecha(valor) {
+  const f = typeof valor === "string" ? new Date(valor) : new Date(NaN);
+  return f.getFullYear() >= 2000 && f.getFullYear() < 2100 ? f : undefined;
+}
+
+app.get("/api/envios", autenticar, soloAdmin, async (req, res) => {
+  const envios = await prisma.envioInforme.findMany({
+    select: { id: true, correo: true, enviar_en: true, estado: true, error: true },
+    orderBy: { enviar_en: "desc" },
+    take: 50,
+  });
+  res.json({ correoConfigurado, envios });
+});
+
+app.post("/api/envios", autenticar, soloAdmin, async (req, res) => {
+  if (!correoConfigurado) return res.status(503).json({ error: "El envío de correo no está configurado en el servidor." });
+  const correo = String(req.body?.correo ?? "").trim();
+  const fecha = leerFecha(req.body?.fecha);
+  if (correo.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(correo)) {
+    return res.status(400).json({ error: "Escribe un correo electrónico válido." });
+  }
+  if (!fecha || fecha < Date.now() - 60_000) return res.status(400).json({ error: "Elige una fecha y hora futuras." });
+  await prisma.envioInforme.create({ data: { correo, enviar_en: fecha }, select: { id: true } });
+  await registrar(req.usuario, "programar_informe", { detalle: correo });
+  res.status(201).json({ ok: true });
+});
+
+app.delete("/api/envios/:id", autenticar, soloAdmin, async (req, res) => {
+  const envio = /^\d{1,9}$/.test(req.params.id)
+    ? await prisma.envioInforme
+        .delete({ where: { id: Number(req.params.id), estado: "pendiente" }, select: { correo: true } })
+        .catch(nullSiNoExiste)
+    : null;
+  if (!envio) return res.status(409).json({ error: "Este envío ya no se puede cancelar." });
+  await registrar(req.usuario, "cancelar_informe", { detalle: envio.correo });
+  res.json({ ok: true });
+});
+
+// ----- Cierre de acceso para todos los lectores (solo administrador) -----
+app.get("/api/acceso-lectores", autenticar, soloAdmin, async (req, res) => {
+  res.json(await accesoLectores());
+});
+
+// { hasta: fecha } programa el cierre, { hasta: "ahora" } cierra ya y { hasta: null } lo quita.
+app.put("/api/acceso-lectores", autenticar, soloAdmin, async (req, res) => {
+  const pedido = req.body?.hasta;
+  const fecha = pedido === null || pedido === "ahora" ? pedido : leerFecha(pedido);
+  if (fecha === undefined || (fecha instanceof Date && fecha <= new Date())) {
+    return res.status(400).json({ error: "Elige una fecha y hora futuras." });
+  }
+  const lectores_hasta = fecha === "ahora" ? new Date() : fecha;
+  const acceso = estadoAcceso(await prisma.configuracion.upsert({
+    where: { id: true },
+    create: { lectores_hasta },
+    update: { lectores_hasta },
+  }));
+  await registrar(req.usuario, fecha === null ? "abrir_lectores" : "cerrar_lectores", {
+    detalle: fecha === null ? null : `Desde ${fechaLocal(acceso.hasta)}`,
+  });
+  res.json(acceso);
 });
 
 // En producción el mismo servidor entrega la página compilada.
@@ -307,10 +422,14 @@ app.use((err, req, res, next) => {
 });
 
 try {
-  await inicializar();
+  await migrar();
+  if (!(await prisma.usuario.count({ where: { rol: "admin", activo: true, password_hash: { not: null } } }))) {
+    console.warn("Aviso: ningún administrador puede ingresar todavía. Crea uno con: pnpm crear-admin");
+  }
+  iniciarEnvios();
   app.listen(PORT, () => console.log(`Servidor en http://localhost:${PORT}`));
 } catch (err) {
-  console.error("No se pudo conectar a PostgreSQL:", err.message);
+  console.error("No se pudo preparar la base de datos:", err.message);
   console.error("Revisa DATABASE_URL en backend/.env.");
   process.exit(1);
 }

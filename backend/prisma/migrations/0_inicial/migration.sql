@@ -1,4 +1,4 @@
--- Esquema del visualizador de PDF. Se aplica al arrancar el servidor (es idempotente).
+-- Migración inicial. Usa IF NOT EXISTS porque también se aplica a las bases creadas antes de usar Prisma (ver migrar.js).
 
 -- Personas con acceso. rol: 'admin' sube/elimina documentos y gestiona usuarios; 'lector' solo lee.
 CREATE TABLE IF NOT EXISTS usuarios (
@@ -46,3 +46,23 @@ CREATE TABLE IF NOT EXISTS registro_actividad (
   creado_en       TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS registro_actividad_fecha_idx ON registro_actividad (creado_en DESC);
+
+-- Ajustes generales (una sola fila). lectores_hasta: desde esa fecha ningún lector puede entrar; NULL = sin cierre.
+CREATE TABLE IF NOT EXISTS configuracion (
+  id              BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
+  lectores_hasta  TIMESTAMPTZ
+);
+INSERT INTO configuracion (id) VALUES (TRUE) ON CONFLICT DO NOTHING;
+
+-- Envíos programados del informe de ingresos por correo.
+CREATE TABLE IF NOT EXISTS envios_informe (
+  id          SERIAL       PRIMARY KEY,
+  correo      VARCHAR(254) NOT NULL,
+  enviar_en   TIMESTAMPTZ  NOT NULL,
+  estado      VARCHAR(10)  NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'enviando', 'enviado', 'error')),
+  intentos    INTEGER      NOT NULL DEFAULT 0,
+  error       TEXT,
+  tomado_en   TIMESTAMPTZ,
+  enviado_en  TIMESTAMPTZ,
+  creado_en   TIMESTAMPTZ  NOT NULL DEFAULT now()
+);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { listarActividad } from "../api.js";
+import Frecuencia from "./Frecuencia.jsx";
 
 const ACCIONES = {
   login: "Ingresó",
@@ -16,6 +17,12 @@ const ACCIONES = {
   importar_usuarios: "Importó usuarios desde Excel",
   modificar_usuario: "Modificó usuario",
   eliminar_usuario: "Eliminó usuario",
+  programar_informe: "Programó envío del informe",
+  cancelar_informe: "Canceló envío del informe",
+  enviar_informe: "Informe enviado por correo",
+  error_informe: "No se pudo enviar el informe",
+  cerrar_lectores: "Cerró el acceso de lectores",
+  abrir_lectores: "Abrió el acceso de lectores",
 };
 
 const fmtFecha = (iso) => new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
@@ -28,7 +35,9 @@ export default function Actividad() {
 
   return (
     <>
-      <h1>Actividad</h1>
+      <Frecuencia />
+
+      <h1 className="section-title">Actividad</h1>
       <p className="sub">Últimos 200 eventos: ingresos, documentos vistos, subidos y eliminados.</p>
       <div className="error">{error}</div>
       {filas === null && !error && <p className="empty">Cargando…</p>}
@@ -41,7 +50,7 @@ export default function Actividad() {
             </thead>
             <tbody>
               {filas.map((f) => (
-                <tr key={f.id} className={["login_denegado", "password_incorrecta", "bloqueo_por_intentos"].includes(f.accion) ? "warn" : ""}>
+                <tr key={f.id} className={["login_denegado", "error_informe", "password_incorrecta", "bloqueo_por_intentos"].includes(f.accion) ? "warn" : ""}>
                   <td>{fmtFecha(f.creado_en)}</td>
                   <td>{f.identificacion || "—"}</td>
                   <td>{ACCIONES[f.accion] || f.accion}</td>

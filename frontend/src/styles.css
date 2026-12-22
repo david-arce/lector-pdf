@@ -126,6 +126,18 @@ a.btn-small { border-radius: 8px; font-weight: 600; text-decoration: none; }
 .doc-open:focus-visible::after { outline: 2px solid var(--primary); outline-offset: -2px; }
 .doc-row .btn-small { position: relative; z-index: 1; }
 
+/* Ingreso, cierre de acceso e informe de ingresos */
+p.nota { margin: 8px 0 0; color: var(--muted); font-size: .85rem; }
+.estado { margin: 0 0 10px; font-size: .9rem; }
+.estado.cerrado, .aviso { color: var(--danger); }
+.fecha-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.fecha-form input { flex: 1 1 180px; min-width: 0; font: inherit; font-size: .9rem; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.table-wrap.tall { max-height: 340px; overflow-y: auto; }
+table.log.frec td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+table.log.frec td:nth-child(4) { white-space: nowrap; }
+.table-wrap.tall th { position: sticky; top: 0; }
+.envios { background: #fff; }
+
 /* ---------- Teléfonos y pantallas estrechas ---------- */
 @media (max-width: 720px) {
   .screen { padding: 12px; align-items: flex-start; }
@@ -138,6 +150,8 @@ a.btn-small { border-radius: 8px; font-weight: 600; text-decoration: none; }
   /* 16px evita que el iPhone haga zoom al tocar un campo; 44px es un tamaño cómodo para el dedo */
   input[type="text"], input[type="password"], .user-form input[type="text"], .user-form input[type="password"],
   .pw-form input[type="password"], .user-form select, .select-small { font-size: 16px; min-height: 44px; }
+  .fecha-form input { font-size: 16px; min-height: 44px; flex-basis: 100%; }
+  .fecha-form .btn-small { flex: 1; }
   .btn-small { min-height: 44px; white-space: nowrap; }
   a.btn-small { display: inline-flex; align-items: center; justify-content: center; }
 
@@ -163,6 +177,12 @@ a.btn-small { border-radius: 8px; font-weight: 600; text-decoration: none; }
   table.log td:nth-child(2) { order: 3; color: var(--muted); }
   table.log td:nth-child(3) { order: 1; font-weight: 600; }
   table.log td:nth-child(4) { order: 4; grid-column: 1 / -1; }
+
+  /* Frecuencia: ID y número de ingresos arriba; nombre y último ingreso debajo */
+  table.log.frec td:nth-child(1) { order: 1; color: inherit; font-weight: 600; }
+  table.log.frec td:nth-child(3) { order: 2; text-align: right; }
+  table.log.frec td:nth-child(2) { order: 3; }
+  table.log.frec td:nth-child(4) { order: 4; grid-column: auto; text-align: right; color: var(--muted); }
 
   /* Visor: nombre y Cerrar arriba, controles debajo */
   .toolbar { flex-wrap: wrap; justify-content: center; padding: 8px; }

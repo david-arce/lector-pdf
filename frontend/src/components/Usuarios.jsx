@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { actualizarUsuario, cambiarMiPassword, crearUsuario, listarUsuarios } from "../api.js";
+import AccesoLectores from "./AccesoLectores.jsx";
 import ImportarUsuarios from "./ImportarUsuarios.jsx";
 
 const VACIO = { identificacion: "", nombre: "", rol: "lector", password: "" };
@@ -135,6 +136,7 @@ export default function Usuarios({ usuarioActual }) {
       </form>
       <div className={error ? "error" : "success"}>{error || ok}</div>
 
+      <AccesoLectores />
       <ImportarUsuarios onImportado={cargar} />
 
       {usuarios === null && !error && <p className="empty">Cargando…</p>}

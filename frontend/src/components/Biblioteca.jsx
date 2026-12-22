@@ -73,7 +73,7 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
         )}
 
         <h1 className={esAdmin ? "section-title" : ""}>Documentos</h1>
-        {!esAdmin && <p className="sub">Abre un documento en el visor o descárgalo.</p>}
+        {!esAdmin && <p className="sub">Abre un documento en el visor.</p>}
         <div className="error">{error}</div>
 
         {docs === null && !error && <p className="empty">Cargando…</p>}
@@ -90,11 +90,13 @@ export default function Biblioteca({ usuario, onAbrir, onSalir }) {
                   <span className="doc-meta">{fmtFecha(d.fecha)} · {fmtTamano(d.tamano)}</span>
                 </button>
                 <button type="button" className="btn-small" onClick={() => onAbrir(d)}>Ver</button>
-                <button type="button" className="btn-small ghost" disabled={descargando === d.id} onClick={() => descargar(d)}>
-                  {descargando === d.id ? "Descargando…" : "Descargar"}
-                </button>
                 {esAdmin && (
-                  <button type="button" className="btn-small danger" onClick={() => eliminar(d)}>Eliminar</button>
+                  <>
+                    <button type="button" className="btn-small ghost" disabled={descargando === d.id} onClick={() => descargar(d)}>
+                      {descargando === d.id ? "Descargando…" : "Descargar"}
+                    </button>
+                    <button type="button" className="btn-small danger" onClick={() => eliminar(d)}>Eliminar</button>
+                  </>
                 )}
               </li>
             ))}

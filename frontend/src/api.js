@@ -8,13 +8,13 @@ async function request(path, opts = {}) {
     ...opts,
     headers: { ...opts.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
-  if (res.status === 401) {
-    sessionStorage.removeItem(TOKEN_KEY);
-    window.dispatchEvent(new Event("sesion-expirada"));
-  }
   if (!res.ok) {
     let msg;
     try { msg = (await res.json()).error; } catch { /* sin cuerpo JSON */ }
+    if (res.status === 401) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      window.dispatchEvent(new CustomEvent("sesion-expirada", { detail: msg }));
+    }
     throw new Error(msg || `Error del servidor (${res.status}).`);
   }
   return res;
@@ -60,17 +60,32 @@ export async function subirDocumento(file) {
 
 export const eliminarDocumento = (id) => request(`/documentos/${id}`, { method: "DELETE" });
 
-// Descarga el PDF original y lo guarda con su nombre.
-export async function guardarDocumento(doc) {
-  const url = URL.createObjectURL(await (await request(`/documentos/${doc.id}/descargar`)).blob());
+async function guardarArchivo(ruta, nombre) {
+  const url = URL.createObjectURL(await (await request(ruta)).blob());
   const a = document.createElement("a");
   a.href = url;
-  a.download = doc.nombre;
+  a.download = nombre;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 // ----- Solo administrador -----
+// Descarga el PDF original y lo guarda con su nombre.
+export const guardarDocumento = (doc) => guardarArchivo(`/documentos/${doc.id}/descargar`, doc.nombre);
+
+const enviarJson = (ruta, method, datos) =>
+  request(ruta, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos) });
+
+export const listarFrecuencia = async () => (await request("/frecuencia")).json();
+export const descargarInforme = () => guardarArchivo("/informe", "informe-ingresos.pdf");
+export const listarEnvios = async () => (await request("/envios")).json();
+export const programarEnvio = (correo, fecha) => enviarJson("/envios", "POST", { correo, fecha });
+export const cancelarEnvio = (id) => request(`/envios/${id}`, { method: "DELETE" });
+
+// Cierre de acceso: hasta es una fecha ISO, "ahora" o null (sin cierre).
+export const verAccesoLectores = async () => (await request("/acceso-lectores")).json();
+export const cambiarAccesoLectores = async (hasta) => (await enviarJson("/acceso-lectores", "PUT", { hasta })).json();
+
 // Devuelve { creados, existentes, errores: [{ fila, valor, motivo }] }
 export async function importarUsuarios(file) {
   const fd = new FormData();

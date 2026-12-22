@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { login } from "../api.js";
 
-export default function Login({ onLogin }) {
+export default function Login({ aviso = "", onLogin }) {
   const [id, setId] = useState("");
   const [password, setPassword] = useState("");
   const [pidePassword, setPidePassword] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(aviso);
   const [enviando, setEnviando] = useState(false);
 
   const submit = async (e) => {
@@ -21,7 +21,7 @@ export default function Login({ onLogin }) {
         setEnviando(false);
         return;
       }
-      onLogin(r);
+      await onLogin(r);
     } catch (err) {
       setError(err.message);
       setPassword("");
@@ -38,17 +38,17 @@ export default function Login({ onLogin }) {
   return (
     <section className="screen">
       <form className="card" onSubmit={submit} autoComplete="off">
-        <h1>Acceso al visualizador</h1>
+        <h1>Acceso al visualizador del Libro Asamblea</h1>
         <p className="sub">
           {pidePassword
             ? "Este ID corresponde a un administrador. Ingresa tu contraseña."
-            : "Ingresa tu número de identificación para continuar."}
+            : "Ingresa tu número de Cédula para Personas Naturales o NIT sin dígito de verificación para Personas Jurídicas"}
         </p>
 
-        <label htmlFor="idInput">Número de identificación (ID)</label>
         <div className="id-row">
           <input
             id="idInput"
+            aria-label="Número de Cédula o NIT"
             type="text"
             inputMode="numeric"
             placeholder="Ej. 1712345678"
@@ -63,6 +63,7 @@ export default function Login({ onLogin }) {
             <button type="button" className="btn-link" onClick={cambiarId}>Cambiar</button>
           )}
         </div>
+        {!pidePassword && <p className="nota">Nota: no ingreses puntos ni comas</p>}
 
         {pidePassword && (
           <>

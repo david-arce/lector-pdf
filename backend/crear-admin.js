@@ -3,7 +3,8 @@
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { hashPassword, passwordValida, PASSWORD_MIN } from "./auth.js";
-import { inicializar, pool, query, registrar } from "./db.js";
+import { prisma, registrar } from "./db.js";
+import { migrar } from "./migrar.js";
 
 class Cancelado extends Error {}
 
@@ -68,12 +69,15 @@ async function pedirPassword() {
 }
 
 async function main() {
-  await inicializar({ avisar: false });
+  await migrar();
   const url = new URL(process.env.DATABASE_URL);
   console.log(`Crear administrador en la base "${url.pathname.slice(1)}" (${url.host})\n`);
 
   const id = await pedirId();
-  const { rows: [existente] } = await query("SELECT nombre, rol, activo FROM usuarios WHERE identificacion = $1", [id]);
+  const existente = await prisma.usuario.findUnique({
+    where: { identificacion: id },
+    select: { rol: true },
+  });
   let nombre = null;
 
   if (existente) {
@@ -85,17 +89,15 @@ async function main() {
     nombre = (await preguntar("Nombre (opcional): ")).trim().slice(0, 120) || null;
   }
 
-  const hash = await hashPassword(await pedirPassword());
-  const { rows: [usuario] } = await query(
-    `INSERT INTO usuarios (identificacion, nombre, rol, password_hash) VALUES ($1, $2, 'admin', $3)
-     ON CONFLICT (identificacion) DO UPDATE
-        SET rol = 'admin', activo = TRUE, password_hash = EXCLUDED.password_hash,
-            intentos_fallidos = 0, bloqueado_hasta = NULL
-     RETURNING id, identificacion`,
-    [id, nombre, hash]
-  );
+  const password_hash = await hashPassword(await pedirPassword());
+  const usuario = await prisma.usuario.upsert({
+    where: { identificacion: id },
+    create: { identificacion: id, nombre, rol: "admin", password_hash },
+    update: { rol: "admin", activo: true, password_hash, intentos_fallidos: 0, bloqueado_hasta: null },
+    select: { id: true, identificacion: true },
+  });
   // Si ya existía, cerrar sus sesiones abiertas: debe entrar con la contraseña nueva.
-  await query("DELETE FROM sesiones WHERE usuario_id = $1", [usuario.id]);
+  await prisma.sesion.deleteMany({ where: { usuario_id: usuario.id } });
   await registrar(usuario, "admin_por_comando");
 
   console.log(existente ? `\nListo: ${id} es administrador y tiene contraseña nueva.` : `\nListo: administrador ${id} creado.`);
@@ -109,5 +111,5 @@ try {
   process.exitCode = 1;
 } finally {
   rl.close();
-  await pool.end();
+  await prisma.$disconnect();
 }
